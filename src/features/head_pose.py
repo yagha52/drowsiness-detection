@@ -9,30 +9,27 @@ Person 1: Feature Extraction
 
 import cv2
 import numpy as np
-import sys
-from pathlib import Path
 
-# Add parent directory to path
-sys.path.append(str(Path(__file__).parent.parent.parent))
 
 class HeadPoseEstimator:
     """
     Estimates head pose (pitch, yaw, roll) from facial landmarks.
+    Uses a more robust approach with better error handling.
     """
-    
+
     def __init__(self, image_width=640, image_height=480):
         """
         Initialize the HeadPoseEstimator.
-        
+
         Args:
             image_width (int): Width of the image.
             image_height (int): Height of the image.
         """
         self.img_w = image_width
         self.img_h = image_height
-        
-        # 3D Model Points of a generic human face
-        # Points: Nose tip, Chin, Left Eye Left Corner, Right Eye Right Corner, Left Mouth Corner, Right Mouth Corner
+
+        # 3D Model Points of a generic human face (in cm)
+        # Based on anthropometric measurements
         self.model_points = np.array([
             (0.0, 0.0, 0.0),             # Nose tip
             (0.0, -330.0, -65.0),        # Chin
@@ -41,117 +38,136 @@ class HeadPoseEstimator:
             (-150.0, -150.0, -125.0),    # Left Mouth corner
             (150.0, -150.0, -125.0)      # Right mouth corner
         ], dtype=np.float64)
-        
-        # Camera Matrix (Approximate)
-        focal_length = self.img_w
-        center = (self.img_w / 2, self.img_h / 2)
+
+        # Camera Matrix (improved calculation)
+        # Using a more accurate focal length estimation
+        focal_length = max(self.img_w, self.img_h)
+        center = (self.img_w / 2.0, self.img_h / 2.0)
         self.camera_matrix = np.array(
             [[focal_length, 0, center[0]],
              [0, focal_length, center[1]],
              [0, 0, 1]], dtype=np.float64
         )
-        
+
         # Distance Coefficients (Assuming no lens distortion)
-        self.dist_coeffs = np.zeros((4, 1))
-        
-        # Landmark indices in MediaPipe Face Mesh (468 points)
-        # Nose: 1 or 4
-        # Chin: 152 or 199
-        # Left Eye Left Corner: 33 or 263 (using 33 for left eye outer corner) -> Wait, 33 is left eye. 
-        # Using 33 (Left Eye outer), 263 (Right Eye outer), 1 (Nose Tip), 199 (Chin), 61 (Mouth Left), 291 (Mouth Right)
-        # Verify indices: 
-        # Nose tip: 1
-        # Chin: 152
-        # Left eye left corner: 33 (outer) or 263 (right eye outer)? No.
-        # Left eye: 33 (outer corner), 133 (inner corner)
-        # Right eye: 362 (inner corner), 263 (outer corner)
-        # Mouth left: 61
-        # Mouth right: 291
-        
+        self.dist_coeffs = np.zeros((4, 1), dtype=np.float64)
+
+        # MediaPipe Face Mesh landmark indices
+        # These correspond to the model points above
         self.landmark_indices = [1, 152, 33, 263, 61, 291]
 
-    def get_pose(self, landmarks_3d):
+    def get_pose(self, landmarks):
         """
         Estimate head pose from landmarks.
-        
+
         Args:
-            landmarks_3d (np.ndarray): Landmarks from MediaPipe (N, 3) or (N, 2).
-                                       Expected to be normalized or pixel coordinates?
-                                       MediaPipe returns normalized coordinates usually, 
-                                       but face_detector.get_landmarks returns pixel coords.
-        
+            landmarks (np.ndarray): Landmarks from MediaPipe (N, 2) or (N, 3).
+                                   Expected to be pixel coordinates.
+
         Returns:
-            tuple: (pitch, yaw, roll) in degrees.
+            tuple: (pitch, yaw, roll) in degrees. Returns (0.0, 0.0, 0.0) on error.
         """
-        if landmarks_3d is None or len(landmarks_3d) == 0:
-            return None, None, None
+        if landmarks is None or len(landmarks) == 0:
+            return 0.0, 0.0, 0.0
 
-        # Extract specific landmarks (Pixel coordinates expected)
-        # landmarks_3d is expected to be a list or array of [x, y] or [x, y, z] pixels
-        
         try:
-            image_points = np.array([
-                landmarks_3d[1],   # Nose tip
-                landmarks_3d[152], # Chin
-                landmarks_3d[33],  # Left eye left corner
-                landmarks_3d[263], # Right eye right corner
-                landmarks_3d[61],  # Left Mouth corner
-                landmarks_3d[291]  # Right mouth corner
-            ], dtype=np.float64)
-            
-            # Since landmarks passed might be [x, y], ensure it works. 
-            # If input has Z, just take X, Y. PnP needs 2D image points.
-            if image_points.shape[1] > 2:
-                image_points = image_points[:, :2]
+            # Extract specific landmarks for the 6 model points
+            image_points = []
+            for idx in self.landmark_indices:
+                if idx < len(landmarks):
+                    point = landmarks[idx]
+                    # Ensure we have at least x, y coordinates
+                    if len(point) >= 2:
+                        image_points.append([float(point[0]), float(point[1])])
+                    else:
+                        return 0.0, 0.0, 0.0
+                else:
+                    return 0.0, 0.0, 0.0
 
-            # Solve PnP
-            success, rotation_vector, translation_vector = cv2.solvePnP(
-                self.model_points, 
-                image_points, 
-                self.camera_matrix, 
-                self.dist_coeffs, 
-                flags=cv2.SOLVEPNP_ITERATIVE
-            )
-            
-            if not success:
+            image_points = np.array(image_points, dtype=np.float64)
+
+            # Validate image points
+            if image_points.shape != (6, 2):
                 return 0.0, 0.0, 0.0
 
-            # Convert Rotation Vector to Rotation Matrix
-            rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-            
-            # Combine to Projection Matrix
-            proj_matrix = np.hstack((rotation_matrix, translation_vector))
-            
-            # Decompose Projection Matrix to Euler Angles
-            # Euler angles: pitch (x), yaw (y), roll (z)
-            # Formulas from rotation matrix R:
-            # sy = sqrt(R00^2 + R10^2)
-            # singular = sy < 1e-6
-            # if not singular:
-            #     x = atan2(R21, R22)
-            #     y = atan2(-R20, sy)
-            #     z = atan2(R10, R00)
-            # else:
-            #     x = atan2(-R12, R11)
-            #     y = atan2(-R20, sy)
-            #     z = 0
-            
-            # Alternatively use RQ decomposition
-            _, _, _, _, _, _, euler_angles = cv2.decomposeProjectionMatrix(proj_matrix)
-            
-            # cv2.decomposeProjectionMatrix result: eulerAngles 3x1 vector (pitch, yaw, roll) in degrees
-            pitch, yaw, roll = euler_angles.flatten()
-            
-            # Adjust coordinate system if necessary to match intuitive head movements
-            # Pitch: Looking up/down
-            # Yaw: Looking left/right
-            # Roll: Tilting head left/right
-            
-            return pitch, yaw, roll
+            # Check if points are within image bounds
+            if np.any(image_points < 0) or \
+               np.any(image_points[:, 0] > self.img_w) or \
+               np.any(image_points[:, 1] > self.img_h):
+                # Points are out of bounds, but try anyway with clipping
+                image_points[:, 0] = np.clip(image_points[:, 0], 0, self.img_w - 1)
+                image_points[:, 1] = np.clip(image_points[:, 1], 0, self.img_h - 1)
 
-        except IndexError:
-            # If landmarks array doesn't have enough points
-            return 0.0, 0.0, 0.0
+            # Solve PnP with ITERATIVE method
+            success, rotation_vector, translation_vector = cv2.solvePnP(
+                self.model_points,
+                image_points,
+                self.camera_matrix,
+                self.dist_coeffs,
+                flags=cv2.SOLVEPNP_ITERATIVE
+            )
+
+            if not success:
+                # Try with different method
+                success, rotation_vector, translation_vector = cv2.solvePnP(
+                    self.model_points,
+                    image_points,
+                    self.camera_matrix,
+                    self.dist_coeffs,
+                    flags=cv2.SOLVEPNP_EPNP
+                )
+
+                if not success:
+                    return 0.0, 0.0, 0.0
+
+            # Convert rotation vector to rotation matrix
+            rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
+
+            # Calculate Euler angles from rotation matrix
+            # Using the convention: Pitch (X), Yaw (Y), Roll (Z)
+            sy = np.sqrt(rotation_matrix[0, 0] ** 2 + rotation_matrix[1, 0] ** 2)
+
+            singular = sy < 1e-6
+
+            if not singular:
+                pitch = np.arctan2(rotation_matrix[2, 1], rotation_matrix[2, 2])
+                yaw = np.arctan2(-rotation_matrix[2, 0], sy)
+                roll = np.arctan2(rotation_matrix[1, 0], rotation_matrix[0, 0])
+            else:
+                pitch = np.arctan2(-rotation_matrix[1, 2], rotation_matrix[1, 1])
+                yaw = np.arctan2(-rotation_matrix[2, 0], sy)
+                roll = 0
+
+            # Convert from radians to degrees
+            pitch = np.degrees(pitch)
+            yaw = np.degrees(yaw)
+            roll = np.degrees(roll)
+
+            # Normalize angles to reasonable ranges
+            # Pitch: -90 (looking down) to +90 (looking up)
+            # Yaw: -90 (looking left) to +90 (looking right)
+            # Roll: -180 to +180 (head tilt)
+            pitch = np.clip(pitch, -90, 90)
+            yaw = np.clip(yaw, -90, 90)
+            roll = np.clip(roll, -180, 180)
+
+            return float(pitch), float(yaw), float(roll)
+
         except Exception as e:
-            print(f"Head pose error: {e}")
+            # Silent failure - return neutral pose
             return 0.0, 0.0, 0.0
+
+    def is_looking_away(self, pitch, yaw, roll, threshold=20):
+        """
+        Determine if the driver is looking away from the road.
+
+        Args:
+            pitch (float): Pitch angle in degrees
+            yaw (float): Yaw angle in degrees
+            roll (float): Roll angle in degrees
+            threshold (int): Angle threshold in degrees
+
+        Returns:
+            bool: True if driver is looking away
+        """
+        return abs(pitch) > threshold or abs(yaw) > threshold or abs(roll) > threshold

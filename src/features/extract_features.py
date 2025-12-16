@@ -4,7 +4,7 @@ Feature Extraction Script - Person 1
 This script processes all images from the datasets and extracts:
 - Eye Aspect Ratio (EAR)
 - Mouth Aspect Ratio (MAR)
-- Head Pose (pitch, yaw, roll) - TODO
+- Head Pose (pitch, yaw, roll)
 
 Outputs a CSV file with all features for Person 2 to use.
 """
@@ -22,8 +22,8 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 from src.features.face_detector import FaceDetector
 from src.features.eye_aspect_ratio import calculate_avg_ear
 from src.features.mouth_aspect_ratio import calculate_mar
-from src.utils.config import RAW_DATA_DIR, FEATURES_DIR
 from src.features.head_pose import HeadPoseEstimator
+from src.utils.config import RAW_DATA_DIR, FEATURES_DIR
 
 def extract_features_from_image(image_path, detector):
     """
@@ -53,16 +53,16 @@ def extract_features_from_image(image_path, detector):
         # Extract eye landmarks and calculate EAR
         left_eye, right_eye = detector.get_eye_landmarks(landmarks)
         ear = calculate_avg_ear(left_eye, right_eye)
-        
+
         # Extract mouth landmarks and calculate MAR
         mouth = detector.get_mouth_landmarks(landmarks)
         mar = calculate_mar(mouth)
-        
+
         # Head Pose Estimation
         h, w = image.shape[:2]
         pose_estimator = HeadPoseEstimator(w, h)
         pitch, yaw, roll = pose_estimator.get_pose(landmarks)
-        
+
         return {
             'image_path': str(image_path),
             'ear': ear,

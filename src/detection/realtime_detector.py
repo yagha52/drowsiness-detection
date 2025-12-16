@@ -2,8 +2,9 @@
 Real-time Drowsiness Detection (Tasks 2.1-2.3)
 
 - Detect face + landmarks (MediaPipe)
-- Extract EAR, MAR, head pose
-- Run Random Forest model for alert/drowsy prediction
+- Extract EAR, MAR, Head Pose
+- Run ML model for alert/drowsy prediction
+- Supports: Random Forest, SVM, Neural Network, CNN
 Press 'q' to quit, 's' to toggle landmark overlay.
 """
 
@@ -13,7 +14,7 @@ import os
 import joblib
 import numpy as np
 from collections import deque
-import winsound
+import platform
 
 # Add parent directory to path to import our modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -24,34 +25,78 @@ from features.mouth_aspect_ratio import calculate_mar
 from features.head_pose import HeadPoseEstimator
 
 
-def load_model():
-    """Load the trained Random Forest model once."""
-    # Model lives at project_root/models/random_forest/rf_model.pkl
+def load_model(model_type='rf'):
+    """Load the specified model.
+
+    Args:
+        model_type (str): Type of model to load. Options:
+            - 'rf': Random Forest (default)
+            - 'svm': Support Vector Machine
+            - 'nn': Neural Network
+            - 'cnn': Convolutional Neural Network
+
+    Returns:
+        tuple: (model, scaler, model_type) or (None, None, None) on error
+    """
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
-    model_path = os.path.join(project_root, "models", "random_forest", "rf_model.pkl")
+
     try:
-        return joblib.load(model_path)
+        if model_type == 'rf':
+            model_path = os.path.join(project_root, "models", "random_forest", "rf_model_optimized.pkl")
+            model = joblib.load(model_path)
+            return model, None, 'rf'
+
+        elif model_type == 'svm':
+            model_path = os.path.join(project_root, "models", "svm", "svm_model.pkl")
+            scaler_path = os.path.join(project_root, "models", "svm", "scaler.pkl")
+            model = joblib.load(model_path)
+            scaler = joblib.load(scaler_path)
+            return model, scaler, 'svm'
+
+        elif model_type == 'nn':
+            import tensorflow as tf
+            model_path = os.path.join(project_root, "models", "neural_network", "nn_model.keras")
+            scaler_path = os.path.join(project_root, "models", "neural_network", "scaler.pkl")
+            model = tf.keras.models.load_model(model_path)
+            scaler = joblib.load(scaler_path)
+            return model, scaler, 'nn'
+
+        elif model_type == 'cnn':
+            import tensorflow as tf
+            model_path = os.path.join(project_root, "models", "cnn", "cnn_model.keras")
+            model = tf.keras.models.load_model(model_path)
+            return model, None, 'cnn'
+
+        else:
+            print(f"❌ Unknown model type: {model_type}")
+            return None, None, None
+
     except Exception as exc:
-        print(f"❌ ERROR: Could not load model at {model_path}: {exc}")
-        return None
+        print(f"❌ ERROR: Could not load {model_type} model: {exc}")
+        return None, None, None
 
 
-def main():
-    """Run real-time detection, feature extraction, and prediction."""
+def main(model_type='rf'):
+    """Run real-time detection, feature extraction, and prediction.
+
+    Args:
+        model_type (str): Type of model to use ('rf', 'svm', 'nn', 'cnn')
+    """
 
     print("=" * 60)
     print("REAL-TIME DROWSINESS DETECTION")
     print("=" * 60)
+    print(f"Model: {model_type.upper()}")
     print("Initializing MediaPipe Face Mesh...")
 
     # Initialize face detector and model
     detector = FaceDetector()
-    model = load_model()
+    model, scaler, loaded_model_type = load_model(model_type)
     if model is None:
         return False
 
     print("✅ Face detector initialized!")
-    print("✅ Model loaded!")
+    print(f"✅ Model loaded: {loaded_model_type.upper()}")
     print("\nOpening webcam...")
 
     # Open webcam
@@ -120,18 +165,36 @@ def main():
                 mar = calculate_mar(mouth)
                 pitch, yaw, roll = pose_estimator.get_pose(landmarks)
 
-                # Prediction
+                # Prepare features based on model type
                 features = np.array([[ear, mar, pitch, yaw, roll]], dtype=np.float32)
+
+                # Scale features if needed (for SVM and NN)
+                if scaler is not None:
+                    features = scaler.transform(features)
+
+                # Reshape for CNN if needed
+                if loaded_model_type == 'cnn':
+                    features = features.reshape(-1, 5, 1, 1)
+
+                # Make prediction
                 try:
-                    pred = model.predict(features)[0]
-                    if hasattr(model, "predict_proba"):
-                        proba = model.predict_proba(features)[0]
-                        pred_prob = float(proba[int(pred)])
-                        drowsy_conf = float(proba[1])
+                    if loaded_model_type in ['nn', 'cnn']:
+                        # Neural network models
+                        pred_prob_raw = model.predict(features, verbose=0)[0][0]
+                        pred = 1 if pred_prob_raw > 0.5 else 0
+                        drowsy_conf = float(pred_prob_raw)
+                        pred_prob = float(pred_prob_raw) if pred == 1 else 1 - float(pred_prob_raw)
                     else:
-                        pred_prob = 0.0
-                        drowsy_conf = 0.0
-                except Exception as exc:  # safeguard against model runtime issues
+                        # Sklearn models (RF, SVM)
+                        pred = model.predict(features)[0]
+                        if hasattr(model, "predict_proba"):
+                            proba = model.predict_proba(features)[0]
+                            pred_prob = float(proba[int(pred)])
+                            drowsy_conf = float(proba[1])
+                        else:
+                            pred_prob = 0.0
+                            drowsy_conf = 0.0
+                except Exception as exc:
                     print(f"Prediction error: {exc}")
                     pred = 0
                     pred_prob = 0.0
@@ -174,12 +237,20 @@ def main():
                 cv2.putText(annotated_frame, "WAKE UP!", (width // 4, height // 2),
                             cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
 
-                # Beep every 30 frames while drowsy buffer is high
+                # Alert every 30 frames while drowsy buffer is high
                 if frame_count - last_beep_frame >= 30:
                     try:
-                        winsound.Beep(1000, 500)  # 1000 Hz for 500 ms
+                        # Cross-platform audio alert
+                        if platform.system() == 'Windows':
+                            import winsound
+                            winsound.Beep(1000, 500)  # 1000 Hz for 500 ms
+                        elif platform.system() == 'Darwin':  # macOS
+                            os.system('afplay /System/Library/Sounds/Ping.aiff &')
+                        else:  # Linux
+                            os.system('paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || echo -e "\\a" &')
                         last_beep_frame = frame_count
-                    except Exception:
+                    except Exception as e:
+                        # Fallback: visual alert only
                         pass
 
             # Status + probability
@@ -253,14 +324,21 @@ def main():
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description='Real-time Drowsiness Detection')
+    parser.add_argument('--model', type=str, default='rf',
+                       choices=['rf', 'svm', 'nn', 'cnn'],
+                       help='Model to use: rf (Random Forest), svm (SVM), nn (Neural Network), cnn (CNN)')
+    args = parser.parse_args()
+
     print("\n")
-    success = main()
+    success = main(model_type=args.model)
 
     if success:
         print("\n" + "=" * 60)
-        print("✅ REAL-TIME DROWSINESS DETECTION READY")
+        print("✅ REAL-TIME DROWSINESS DETECTION COMPLETE")
         print("=" * 60)
-        print("Next: Task 2.4 (Alerts)")
         sys.exit(0)
     else:
         print("\n" + "=" * 60)

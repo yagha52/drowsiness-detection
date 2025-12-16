@@ -1,29 +1,45 @@
-# Person 1: Data Processing & Feature Extraction Requirements
+# Drowsiness Detection System - Requirements
+# All team members (Person 1, 2, 3)
 
-# Computer Vision & Image Processing
-opencv-python>=4.8.0
-mediapipe>=0.10.14
-Pillow>=10.0.0
-imutils>=0.5.4
+# ============================================================================
+# Core Dependencies (Required for all functionality)
+# ============================================================================
+
+# Computer Vision & Face Detection
+opencv-python>=4.8.0        # Image processing and display
+mediapipe>=0.10.14          # Face mesh detection (468 landmarks)
 
 # Data Processing
-numpy>=1.24.0
-pandas>=2.0.0
-scipy>=1.11.0
+numpy>=1.24.0               # Array operations
+pandas>=2.0.0               # CSV handling and data manipulation
 
-# Visualization
-matplotlib>=3.7.0
-seaborn>=0.12.0
+# Machine Learning
+scikit-learn>=1.3.0         # Random Forest and SVM training
+joblib>=1.3.0               # Model serialization (load/save .pkl files)
+tensorflow>=2.13.0          # Deep Learning (NN and CNN models)
+keras>=2.13.0               # High-level neural networks API
 
 # Progress Bars
-tqdm>=4.65.0
+tqdm>=4.65.0                # Progress bars for feature extraction
 
-# Kaggle API for dataset download
-kaggle>=1.5.0
+# ============================================================================
+# Optional Dependencies (Can be removed if not needed)
+# ============================================================================
 
-# Jupyter for notebooks
-jupyter>=1.0.0
-ipykernel>=6.25.0
+# Dataset Download (only needed once)
+kaggle>=1.5.0               # Download datasets from Kaggle
+                            # Requires: kaggle.json API key
 
-# Utilities
-scikit-learn>=1.3.0  # For train/test split and preprocessing
+# Jupyter Notebooks (for analysis and visualization)
+jupyter>=1.0.0              # Notebook interface
+ipykernel>=6.25.0           # Python kernel for Jupyter
+matplotlib>=3.7.0           # Plotting
+seaborn>=0.12.0             # Statistical visualizations
+
+# ============================================================================
+# Notes:
+# ============================================================================
+# - Pillow: Not explicitly needed (OpenCV handles image I/O)
+# - scipy: Not currently used
+# - imutils: Removed (not used in codebase)
+# - winsound: Built-in on Windows, cross-platform alert added

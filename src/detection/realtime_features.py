@@ -3,7 +3,7 @@ Real-time Feature Extraction
 Task 2.2 from Solo Roadmap
 
 This script extends the face detector to calculate and display
-drowsiness features (EAR, MAR, Head Pose) in real-time.
+drowsiness features (EAR, MAR) in real-time.
 """
 
 import cv2
@@ -17,7 +17,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from features.face_detector import FaceDetector
 from features.eye_aspect_ratio import calculate_avg_ear
 from features.mouth_aspect_ratio import calculate_mar
-from features.head_pose import HeadPoseEstimator
 
 
 def main():
@@ -44,10 +43,7 @@ def main():
     # Get webcam properties
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    
-    # Initialize head pose estimator
-    pose_estimator = HeadPoseEstimator(width, height)
-    
+
     print(f"✅ Webcam opened: {width}x{height}")
     print("\nControls:")
     print("  - Press 'q' to quit")
@@ -100,40 +96,6 @@ def main():
                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, mar_color, 2)
                 except Exception as e:
                     print(f"MAR Error: {e}")
-
-                # --- Head Pose ---
-                try:
-                    # For head pose, we typically need 3D landmarks or key points
-                    # The current HeadPoseEstimator.get_pose expects specific format
-                    # Let's check what it expects.
-                    # Looking at source code it takes landmarks_3d from detector
-                    
-                    # We need 3D landmarks for head pose
-                    # FaceDetector computes them but get_landmarks returns 2D or 3D?
-                    # FaceDetector.get_landmarks returns list of (x,y)
-                    # We might need to access results.multi_face_landmarks[0] directly
-                    
-                    if results.multi_face_landmarks:
-                        face_landmarks = results.multi_face_landmarks[0]
-                        # Convert to format expected by HeadPoseEstimator if different
-                        # HeadPoseEstimator.get_pose takes (landmarks_3d) object usually or list
-                        # Let's try passing the landmarks list we got, but we might need raw landmarks
-                        # Let's inspect extract_features.py usage:
-                        # pitch, yaw, roll = pose_estimator.get_pose(landmarks)
-                        # So it accepts the same landmarks list as others.
-                        
-                        pitch, yaw, roll = pose_estimator.get_pose(landmarks)
-                        
-                        cv2.putText(frame, f"Pitch: {pitch:.1f}", (10, 90),
-                                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-                        cv2.putText(frame, f"Yaw:   {yaw:.1f}", (10, 120),
-                                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-                        cv2.putText(frame, f"Roll:  {roll:.1f}", (10, 150),
-                                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
-                                   
-                except Exception as e:
-                    # Head pose might fail occasionally
-                    pass
 
                 # Draw face mesh for visual feedback
                 detector.draw_landmarks(frame, results)
