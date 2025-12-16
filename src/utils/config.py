@@ -54,11 +54,11 @@ FACE_DETECTION_CONFIDENCE = 0.5
 # ============================================================================
 
 # Eye Aspect Ratio (EAR) thresholds
-EAR_THRESHOLD = 0.25  # Below this value = eyes closed
+EAR_THRESHOLD = 0.20  # Below this value = eyes closed
 EAR_CONSECUTIVE_FRAMES = 3  # Number of consecutive frames for drowsiness
 
 # Mouth Aspect Ratio (MAR) thresholds
-MAR_THRESHOLD = 0.6  # Above this value = yawning
+MAR_THRESHOLD = 0.8  # Above this value = yawning
 MAR_CONSECUTIVE_FRAMES = 3  # Number of consecutive frames for yawn detection
 
 # Head Pose thresholds (in degrees)
@@ -80,8 +80,11 @@ MEDIAPIPE_MIN_TRACKING_CONFIDENCE = 0.5
 LEFT_EYE_INDICES = [33, 160, 158, 133, 153, 144]
 RIGHT_EYE_INDICES = [362, 385, 387, 263, 373, 380]
 
-# Mouth landmark indices
-MOUTH_INDICES = [61, 291, 0, 17, 84, 181, 78, 82]
+# Mouth landmark indices (outer lips for MAR calculation)
+# Order: left corner, top-left, top-center, top-right,
+#        right corner, bottom-right, bottom-center, bottom-left
+# These are the canonical MediaPipe outer-lip points used by the MAR formula.
+MOUTH_INDICES = [61, 81, 13, 311, 291, 321, 14, 308]
 
 # Face oval indices for head pose
 FACE_OVAL_INDICES = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
