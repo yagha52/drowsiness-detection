@@ -16,13 +16,15 @@ import numpy as np
 from collections import deque
 import platform
 
-# Add parent directory to path to import our modules
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Add project root to path to import our modules
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
+sys.path.insert(0, project_root)
 
-from features.face_detector import FaceDetector
-from features.eye_aspect_ratio import calculate_avg_ear
-from features.mouth_aspect_ratio import calculate_mar
-from features.head_pose import HeadPoseEstimator
+from src.utils.config import EAR_THRESHOLD, MAR_THRESHOLD
+from src.features.face_detector import FaceDetector
+from src.features.eye_aspect_ratio import calculate_avg_ear
+from src.features.mouth_aspect_ratio import calculate_mar
+from src.features.head_pose import HeadPoseEstimator
 
 
 def load_model(model_type='rf'):
@@ -127,8 +129,8 @@ def main(model_type='rf'):
     min_drowsy_conf = 0.75           # raise if too many false drowsy
     smooth_window = 15               # number of recent frames to smooth over
     smooth_ratio = 0.7               # fraction of window that must be drowsy
-    heuristic_ear_ok = 0.28          # if EAR above this and MAR below guard, bias to ALERT
-    heuristic_mar_guard = 0.50
+    heuristic_ear_ok = EAR_THRESHOLD   # if EAR above this, likely alert
+    heuristic_mar_guard = MAR_THRESHOLD
     recent_preds = deque(maxlen=smooth_window)
     drowsy_frames = deque(maxlen=10)  # for alerting
     last_beep_frame = -999

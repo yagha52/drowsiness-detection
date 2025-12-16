@@ -11,6 +11,8 @@ import sys
 import os
 import numpy as np
 
+from utils.config import EAR_THRESHOLD, MAR_THRESHOLD
+
 # Add parent directory to path to import our modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -76,7 +78,7 @@ def main():
                     
                     # Color code EAR (Green=Good, Red=Drowsy)
                     # Using standard threshold approx 0.25 for visualization
-                    ear_color = (0, 255, 0) if ear > 0.25 else (0, 0, 255)
+                    ear_color = (0, 255, 0) if ear > EAR_THRESHOLD else (0, 0, 255)
                     
                     cv2.putText(frame, f"EAR: {ear:.2f}", (10, 30),
                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, ear_color, 2)
@@ -90,7 +92,7 @@ def main():
                     
                     # Color code MAR (Green=Good, Red=Yawning)
                     # Using standard threshold approx 0.75 for visualization
-                    mar_color = (0, 255, 0) if mar < 0.75 else (0, 0, 255)
+                    mar_color = (0, 255, 0) if mar < MAR_THRESHOLD else (0, 0, 255)
                     
                     cv2.putText(frame, f"MAR: {mar:.2f}", (10, 60),
                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, mar_color, 2)
