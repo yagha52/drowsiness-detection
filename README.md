@@ -79,34 +79,80 @@ The system follows this pipeline:
 ```
 drowsiness-detection/
 │
-├── main.py            # Runs the detection system
-├── model/             # Trained model files
-├── utils.py           # Helper functions
-├── alarm.wav          # Alert sound
-└── README.md
+├── src/
+│   └── detection/
+│       ├── realtime_detector.py   # Main entry point for real-time detection
+│       ├── utils/                 # Helper functions for processing and inference
+│       └── models/                # Pre-trained ML models (rf, cnn, svm, nn)
+├── requirements.txt               # Python dependencies
+└── README.md                      # Project documentation
 ```
 
 ---
 
-## Installation
+## Installation & Usage
 
-### 1. Clone the repository
+### 1. Clone the Repository
 
-```
+```bash
 git clone https://github.com/yagha52/drowsiness-detection.git
 cd drowsiness-detection
 ```
 
-### 2. Install dependencies
+---
 
+### 2. Create a Virtual Environment
+
+```bash
+python -m venv venv
 ```
+
+---
+
+### 3. Activate the Virtual Environment
+
+**Windows**
+
+```bash
+venv\Scripts\activate
+```
+
+**Linux / macOS**
+
+```bash
+source venv/bin/activate
+```
+
+---
+
+### 4. Install Dependencies
+
+```bash
 pip install -r requirements.txt
 ```
 
-### 3. Run the project
+---
 
+### 5. Run the Real-Time Detector
+
+```bash
+cd src/detection
+python realtime_detector.py --model rf
 ```
-python main.py
+
+#### Available Models
+
+You can choose which model to run:
+
+* `rf` → Random Forest (**default**)
+* `cnn` → Convolutional Neural Network
+* `svm` → Support Vector Machine
+* `nn` → Neural Network
+
+Example:
+
+```bash
+python realtime_detector.py --model cnn
 ```
 
 ---
