@@ -1,139 +1,149 @@
 # Driver Drowsiness Detection System
 
-A real-time driver drowsiness detection system using computer vision and machine learning techniques.
+![Python](https://img.shields.io/badge/Python-3.x-blue)
+![OpenCV](https://img.shields.io/badge/OpenCV-Computer%20Vision-green)
+![Status](https://img.shields.io/badge/Project-Academic-orange)
 
-## 👥 Team Structure
+## Overview
 
-This project is divided among 3 team members:
+This project is a real-time **Driver Drowsiness Detection System** built using Computer Vision and Machine Learning techniques.
+The system monitors a driver's eyes through a webcam feed and detects signs of fatigue or sleepiness. When prolonged eye closure is detected, an alert alarm is triggered to help prevent accidents caused by drowsy driving.
 
-- **Person 1**: Data Processing & Feature Extraction (EAR, MAR, Head Pose)
-- **Person 2**: Traditional ML Models (Random Forest, SVM, Neural Network)
-- **Person 3**: Deep Learning (CNN) & Real-time Detection System
+The goal of this project is to demonstrate a practical application of AI in road safety using real-time video processing.
 
-## 📁 Project Structure
+This project was developed as part of a university group project focusing on real-time AI applications.
+
+---
+
+## Demo
+
+*(Demo GIF or screenshots will be added soon.)*
+
+### Example Workflow
+
+The system operates in real time using the following logic:
+
+* **Eyes Open →** Driver is detected as alert (normal state).
+* **Eyes Closed for consecutive frames →** Drowsiness condition detected.
+* **Drowsiness detected →** Audible alarm is automatically activated to alert the driver.
+
+---
+
+## How It Works
+
+The system follows this pipeline:
+
+1. Capture live video from webcam
+2. Detect face region using OpenCV
+3. Extract eye regions from detected face
+4. Use a trained ML model to classify eye state (Open / Closed)
+5. Track consecutive frames with closed eyes
+6. Trigger an alarm when drowsiness threshold is exceeded
+
+---
+
+## Design Decisions & Challenges
+
+### Design Decisions
+
+* Chose real-time webcam processing to simulate a practical driver monitoring system.
+* Used computer vision techniques with a machine learning model to balance accuracy and performance.
+* Implemented frame-based detection logic to reduce false alarms caused by blinking.
+
+### Challenges Faced
+
+* Maintaining real-time performance while processing video frames continuously.
+* Handling variations in lighting conditions and face positioning.
+* Reducing false positives caused by normal blinking behavior.
+
+### Solutions
+
+* Introduced a consecutive-frame threshold before triggering alerts.
+* Optimized frame processing to maintain smooth detection.
+* Tested the system under different conditions to improve reliability.
+
+---
+
+## Technologies Used
+
+* Python
+* OpenCV
+* NumPy
+* Machine Learning Model
+* Real-time Video Processing
+
+---
+
+## Project Structure
 
 ```
 drowsiness-detection/
-├── data/
-│   ├── raw/                    # Original downloaded datasets
-│   ├── processed/              # Preprocessed data
-│   └── features/               # Extracted features (CSV/numpy)
-├── models/                     # Trained models (Person 2 & 3)
-├── src/
-│   ├── data_processing/        # Data download & preprocessing
-│   ├── features/               # Feature extraction (EAR, MAR, Head Pose)
-│   └── utils/                  # Utility functions
-├── notebooks/                  # Jupyter notebooks for analysis
-├── tests/                      # Unit tests
-├── requirements.txt            # Python dependencies
-└── README.md                   # This file
+│
+├── main.py            # Runs the detection system
+├── model/             # Trained model files
+├── utils.py           # Helper functions
+├── alarm.wav          # Alert sound
+└── README.md
 ```
 
-## 🚀 Getting Started (Person 1)
+---
 
-### Step 1: Environment Setup
+## Installation
 
-1. **Create Virtual Environment**:
+### 1. Clone the repository
 
-   ```bash
-   python -m venv venv
-   ```
-
-2. **Activate Virtual Environment**:
-   - Windows:
-
-     ```bash
-     venv\Scripts\activate
-     ```
-
-   - Linux/Mac:
-
-     ```bash
-     source venv/bin/activate
-     ```
-
-3. **Install Dependencies**:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-### Step 2: Kaggle API Setup
-
-1. **Create Kaggle Account**: Go to [kaggle.com](https://www.kaggle.com) and sign up
-
-2. **Get API Token**:
-   - Go to [kaggle.com/account](https://www.kaggle.com/account)
-   - Scroll to "API" section
-   - Click "Create New API Token"
-   - This downloads `kaggle.json`
-
-3. **Place API Token**:
-   - Windows: `C:\Users\YourUsername\.kaggle\kaggle.json`
-   - Linux/Mac: `~/.kaggle/kaggle.json`
-
-4. **Verify Setup**:
-
-   ```bash
-   kaggle --version
-   ```
-
-### Step 3: Download Datasets
-
-Run the dataset download script:
-
-```bash
-python src/data_processing/download_data.py
+```
+git clone https://github.com/yagha52/drowsiness-detection.git
+cd drowsiness-detection
 ```
 
-This will download:
+### 2. Install dependencies
 
-- MRL Eye Dataset (~2GB)
-- Driver Drowsiness Dataset (~500MB)
-- Yawn Dataset (~300MB)
-
-### Step 4: Data Exploration
-
-Open the Jupyter notebook:
-
-```bash
-jupyter notebook notebooks/01_data_exploration.ipynb
+```
+pip install -r requirements.txt
 ```
 
-### Step 5: Feature Extraction
+### 3. Run the project
 
-Run feature extraction:
-
-```bash
-python src/features/extract_features.py
+```
+python main.py
 ```
 
-This will generate feature files in `data/features/` for Person 2 to use.
+---
 
-## 📊 Person 1 Deliverables
+## Results
 
-- [ ] Processed datasets in `data/processed/`
-- [ ] Feature files (CSV/numpy) in `data/features/`
-- [ ] Jupyter notebooks for EDA and feature analysis
-- [ ] Feature extraction modules (face_detector.py, eye_aspect_ratio.py, etc.)
-- [ ] Documentation of thresholds and parameters
+* Real-time detection using webcam input
+* Automatic alert when eyes remain closed for a defined duration
+* Demonstrates a practical fatigue monitoring application
 
-## 🔧 Key Features to Extract
+---
 
-1. **Eye Aspect Ratio (EAR)**: Measures eye openness
-2. **Mouth Aspect Ratio (MAR)**: Detects yawning
-3. **Head Pose**: Pitch, yaw, roll angles
+## Limitations
 
-## 📚 Resources
+* Performance depends on lighting conditions
+* Accuracy may decrease when face is partially occluded
+* Designed for single-user detection
 
-- [MediaPipe Face Mesh Documentation](https://google.github.io/mediapipe/solutions/face_mesh.html)
-- [Eye Aspect Ratio Paper](https://vision.fe.uni-lj.si/cvww2016/proceedings/papers/05.pdf)
-- [Kaggle Datasets](https://www.kaggle.com/datasets)
+---
 
-## 🤝 Contributing
+## Future Improvements
 
-Each team member should work on their designated branch and create pull requests for integration.
+* Web-based interface using Flask
+* Mobile or edge-device deployment
+* Improved model accuracy
+* Multi-face detection support
+* Night-time detection optimization
 
-## 📝 License
+---
 
-This project is for educational purposes (IN402 - ML Course).
+## Team
+
+This project was developed as a university group project by:
+
+* Yara Eslim
+* Gaelle Bitar
+* Lynn Youssef
+
+## License
+This project is for educational purposes.
