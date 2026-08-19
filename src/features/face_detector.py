@@ -1,8 +1,18 @@
 """
-Face Detector Module using MediaPipe Face Mesh
+Face Detector Module using MediaPipe's Tasks API (FaceLandmarker)
 
 This module provides face detection and facial landmark extraction
 using Google's MediaPipe library.
+
+NOTE: MediaPipe removed the legacy `mp.solutions.face_mesh` Python API
+entirely from current PyPI releases (no `solutions` module ships anymore
+as of mediapipe 0.10.35 / 1.x) in favor of the newer Tasks API. This class
+was rewritten to use `mediapipe.tasks.python.vision.FaceLandmarker`
+instead, but keeps the exact same public method signatures as before
+(detect_face, get_landmarks, get_eye_landmarks, get_mouth_landmarks,
+draw_landmarks, close) so downstream code (eye_aspect_ratio.py,
+mouth_aspect_ratio.py, head_pose.py, app.py) needs no changes — only the
+implementation of this class changed, not its interface.
 
 Person 1: Feature Extraction
 """
@@ -10,6 +20,12 @@ Person 1: Feature Extraction
 import cv2
 import numpy as np
 import mediapipe as mp
+from mediapipe.tasks.python import BaseOptions
+from mediapipe.tasks.python.vision import (
+    FaceLandmarker,
+    FaceLandmarkerOptions,
+    RunningMode,
+)
 from typing import Optional, Tuple, List
 import sys
 from pathlib import Path
@@ -19,7 +35,6 @@ sys.path.append(str(Path(__file__).parent.parent.parent))
 
 from src.utils.config import (
     MEDIAPIPE_MAX_FACES,
-    MEDIAPIPE_REFINE_LANDMARKS,
     MEDIAPIPE_MIN_DETECTION_CONFIDENCE,
     MEDIAPIPE_MIN_TRACKING_CONFIDENCE,
     LEFT_EYE_INDICES,
@@ -27,73 +42,73 @@ from src.utils.config import (
     MOUTH_INDICES
 )
 
+MODEL_PATH = Path(__file__).parent.parent.parent / "models" / "mediapipe" / "face_landmarker.task"
+
 
 class FaceDetector:
     """
-    Face detector using MediaPipe Face Mesh
-    
-    Detects faces and extracts 468 facial landmarks including:
+    Face detector using MediaPipe's FaceLandmarker (Tasks API)
+
+    Detects faces and extracts 478 facial landmarks including:
     - Eye landmarks (for EAR calculation)
     - Mouth landmarks (for MAR calculation)
     - Face oval landmarks (for head pose estimation)
     """
-    
+
     def __init__(self):
-        """Initialize MediaPipe Face Mesh"""
-        self.mp_face_mesh = mp.solutions.face_mesh
-        self.face_mesh = self.mp_face_mesh.FaceMesh(
-            max_num_faces=MEDIAPIPE_MAX_FACES,
-            refine_landmarks=MEDIAPIPE_REFINE_LANDMARKS,
-            min_detection_confidence=MEDIAPIPE_MIN_DETECTION_CONFIDENCE,
-            min_tracking_confidence=MEDIAPIPE_MIN_TRACKING_CONFIDENCE
+        """Initialize MediaPipe FaceLandmarker"""
+        options = FaceLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(MODEL_PATH)),
+            running_mode=RunningMode.IMAGE,
+            num_faces=MEDIAPIPE_MAX_FACES,
+            min_face_detection_confidence=MEDIAPIPE_MIN_DETECTION_CONFIDENCE,
+            min_face_presence_confidence=MEDIAPIPE_MIN_DETECTION_CONFIDENCE,
+            min_tracking_confidence=MEDIAPIPE_MIN_TRACKING_CONFIDENCE,
         )
-        self.mp_drawing = mp.solutions.drawing_utils
-        self.mp_drawing_styles = mp.solutions.drawing_styles
-    
+        self.landmarker = FaceLandmarker.create_from_options(options)
+
     def detect_face(self, image: np.ndarray) -> Optional[object]:
         """
         Detect face and extract landmarks from image
-        
+
         Args:
             image: Input image (BGR format from OpenCV)
-            
+
         Returns:
-            Face mesh results object or None if no face detected
+            FaceLandmarkerResult object (has .face_landmarks, a list of
+            per-face landmark lists) — never None, but .face_landmarks may
+            be empty if no face was detected.
         """
-        # Convert BGR to RGB
         image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        
-        # Process image
-        results = self.face_mesh.process(image_rgb)
-        
-        return results
-    
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
+        return self.landmarker.detect(mp_image)
+
     def get_landmarks(self, results: object, image_shape: Tuple[int, int]) -> Optional[np.ndarray]:
         """
         Extract landmark coordinates from results
-        
+
         Args:
-            results: MediaPipe face mesh results
+            results: FaceLandmarkerResult from detect_face
             image_shape: Shape of the image (height, width)
-            
+
         Returns:
-            Array of landmark coordinates (468, 2) or None
+            Array of landmark coordinates (478, 2) or None
         """
-        if not results.multi_face_landmarks:
+        if not results.face_landmarks:
             return None
-        
+
         # Get first face
-        face_landmarks = results.multi_face_landmarks[0]
-        
+        face_landmarks = results.face_landmarks[0]
+
         # Extract coordinates
         h, w = image_shape
         landmarks = []
-        
-        for landmark in face_landmarks.landmark:
+
+        for landmark in face_landmarks:
             x = int(landmark.x * w)
             y = int(landmark.y * h)
             landmarks.append([x, y])
-        
+
         return np.array(landmarks)
     
     def get_eye_landmarks(self, landmarks: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -127,37 +142,31 @@ class FaceDetector:
     def draw_landmarks(self, image: np.ndarray, results: object) -> np.ndarray:
         """
         Draw facial landmarks on image for visualization
-        
+
+        NOTE: the Tasks API doesn't ship a drop-in replacement for the old
+        `mp.solutions.drawing_utils` mesh/contour renderer, so this draws
+        each landmark as a small dot instead of the full tesselated mesh —
+        visually simpler, but functionally equivalent for showing that
+        detection is working.
+
         Args:
             image: Input image
-            results: MediaPipe face mesh results
-            
+            results: FaceLandmarkerResult from detect_face
+
         Returns:
             Image with drawn landmarks
         """
-        if not results.multi_face_landmarks:
+        if not results.face_landmarks:
             return image
-        
+
         annotated_image = image.copy()
-        
-        for face_landmarks in results.multi_face_landmarks:
-            self.mp_drawing.draw_landmarks(
-                image=annotated_image,
-                landmark_list=face_landmarks,
-                connections=self.mp_face_mesh.FACEMESH_TESSELATION,
-                landmark_drawing_spec=None,
-                connection_drawing_spec=self.mp_drawing_styles.get_default_face_mesh_tesselation_style()
-            )
-            
-            # Draw eye contours
-            self.mp_drawing.draw_landmarks(
-                image=annotated_image,
-                landmark_list=face_landmarks,
-                connections=self.mp_face_mesh.FACEMESH_CONTOURS,
-                landmark_drawing_spec=None,
-                connection_drawing_spec=self.mp_drawing_styles.get_default_face_mesh_contours_style()
-            )
-        
+        h, w = image.shape[:2]
+
+        for face_landmarks in results.face_landmarks:
+            for landmark in face_landmarks:
+                x, y = int(landmark.x * w), int(landmark.y * h)
+                cv2.circle(annotated_image, (x, y), 1, (0, 255, 0), -1)
+
         return annotated_image
     
     def draw_eye_landmarks(self, image: np.ndarray, left_eye: np.ndarray, right_eye: np.ndarray) -> np.ndarray:
@@ -204,7 +213,7 @@ class FaceDetector:
     
     def close(self):
         """Release resources"""
-        self.face_mesh.close()
+        self.landmarker.close()
 
 
 # Example usage
