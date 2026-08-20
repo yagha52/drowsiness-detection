@@ -143,4 +143,7 @@ with gr.Blocks(title="Driver Drowsiness Detection") as demo:
     )
 
 if __name__ == "__main__":
-    demo.launch()
+    # ssr_mode=False: avoids Gradio's Node.js SSR subprocess, which was
+    # unstable in this container (observed as the app starting then the
+    # Node server silently stopping right after).
+    demo.launch(server_name="0.0.0.0", ssr_mode=False)
