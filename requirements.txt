@@ -1,5 +1,5 @@
 # Web demo
-gradio>=4.44.0
+gradio==4.44.1
 
 # Computer Vision & Image Processing
 opencv-python-headless>=4.8.0
