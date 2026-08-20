@@ -16,6 +16,7 @@ import joblib
 import numpy as np
 import spaces
 from collections import deque
+from scipy.io import wavfile
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
@@ -38,6 +39,7 @@ BEEP_REPEAT_FRAMES = 20  # re-trigger the audio alert roughly every N frames whi
 
 detector = FaceDetector()
 model = joblib.load(MODEL_PATH)
+BEEP_SAMPLE_RATE, _BEEP_SAMPLES = wavfile.read(BEEP_PATH)
 
 
 @spaces.GPU
@@ -123,7 +125,15 @@ def process_frame(rgb_frame, recent_preds, drowsy_frames, frame_count, last_beep
         status_text = "⚠️ DROWSY — WAKE UP! " + status_text
 
         if frame_count - last_beep_frame >= BEEP_REPEAT_FRAMES:
-            beep_audio = BEEP_PATH
+            # Gradio's Audio component only re-triggers autoplay when the
+            # output *value* actually changes — returning the same static
+            # file path every time meant it only ever played once. Returning
+            # fresh (sample_rate, samples) data each trigger, with a tiny
+            # inaudible last-sample tweak keyed on frame_count, guarantees
+            # Gradio always sees a genuinely new value and replays the beep.
+            samples = _BEEP_SAMPLES.copy()
+            samples[-1] = np.int16(int(samples[-1]) ^ (frame_count % 4))
+            beep_audio = (BEEP_SAMPLE_RATE, samples)
             last_beep_frame = frame_count
 
     annotated_rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
