@@ -155,6 +155,8 @@ with gr.Blocks(title="Driver Drowsiness Detection") as demo:
         inputs=[webcam, recent_preds_state, drowsy_frames_state, frame_count_state, last_beep_frame_state],
         outputs=[output_frame, status, alert_audio, recent_preds_state, drowsy_frames_state,
                  frame_count_state, last_beep_frame_state],
+        stream_every=0.2,
+        time_limit=None,
     )
 
 if __name__ == "__main__":
