@@ -1,5 +1,6 @@
 # Web demo
 gradio>=4.44.0
+spaces  # required on HF Spaces' ZeroGPU tier, even for CPU-only apps
 
 # Computer Vision & Image Processing
 opencv-python-headless>=4.8.0

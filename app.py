@@ -14,6 +14,7 @@ import cv2
 import gradio as gr
 import joblib
 import numpy as np
+import spaces
 from collections import deque
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
@@ -37,6 +38,20 @@ BEEP_REPEAT_FRAMES = 20  # re-trigger the audio alert roughly every N frames whi
 
 detector = FaceDetector()
 model = joblib.load(MODEL_PATH)
+
+
+@spaces.GPU
+def _zerogpu_startup_check():
+    # Satisfies HF Spaces' ZeroGPU requirement that at least one function be
+    # GPU-decorated, or the Space refuses to serve ("No @spaces.GPU function
+    # detected during startup"). Everything here (mediapipe, scikit-learn) is
+    # CPU-only, so this is never on the actual per-frame processing path —
+    # routing every webcam frame through a GPU-allocation round trip would
+    # make the live stream noticeably janky for no benefit.
+    return True
+
+
+_zerogpu_startup_check()
 
 
 def process_frame(rgb_frame, recent_preds, drowsy_frames, frame_count, last_beep_frame):
