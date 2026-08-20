@@ -1,5 +1,11 @@
 # Web demo
-gradio>=4.44.0
+# NOTE: gradio itself is intentionally NOT listed here. On HF Spaces (SDK:
+# gradio), the platform provisions the gradio version matching `sdk_version`
+# in README.md's frontmatter and wires the matching prebuilt frontend to it.
+# Pinning a possibly-different gradio version here caused a frontend/backend
+# mismatch where the webcam fell back to single-shot "click to capture"
+# instead of true continuous streaming. For local runs outside HF Spaces,
+# install gradio manually to match README's sdk_version.
 spaces  # required on HF Spaces' ZeroGPU tier, even for CPU-only apps
 
 # Computer Vision & Image Processing
