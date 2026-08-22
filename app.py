@@ -1,22 +1,32 @@
 """
-Gradio web demo for the drowsiness detector.
+Streamlit web demo for the drowsiness detector.
 
-Reuses the existing feature-extraction pipeline (MediaPipe face mesh, EAR/MAR,
-head pose) and the trained Random Forest model, but swaps the OpenCV
-desktop window + local webcam capture for a browser-based webcam stream so
-it can run on Hugging Face Spaces instead of a local machine.
+Reuses the existing feature-extraction pipeline (MediaPipe FaceLandmarker,
+EAR/MAR, head pose) and the trained Random Forest model, but swaps the
+OpenCV desktop window + local webcam capture for a browser-based webcam
+stream via streamlit-webrtc (real WebRTC, not HTTP frame-polling) so it can
+run on a cloud host instead of a local machine.
+
+NOTE on threading: streamlit-webrtc runs video_processor.recv() on a
+separate WebRTC thread, not the main Streamlit script thread. All
+per-session state (smoothing buffers, beep timing) therefore lives as
+instance attributes on DrowsinessProcessor, not module-level globals —
+streamlit-webrtc creates one processor instance per client session, so this
+is naturally per-user without extra locking for the simple attribute
+reads/writes used here.
 """
 
 import os
 import sys
+import time
+from collections import deque
 
+import av
 import cv2
-import gradio as gr
 import joblib
 import numpy as np
-import spaces
-from collections import deque
-from scipy.io import wavfile
+import streamlit as st
+from streamlit_webrtc import webrtc_streamer, VideoProcessorBase, WebRtcMode
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
@@ -35,142 +45,112 @@ HEURISTIC_EAR_OK = 0.28
 HEURISTIC_MAR_GUARD = 0.50
 ALERT_FRAMES_THRESHOLD = 7
 ALERT_BUFFER = 10
-BEEP_REPEAT_FRAMES = 20  # re-trigger the audio alert roughly every N frames while drowsy
+BEEP_REPEAT_SECONDS = 4  # re-trigger the audio alert roughly this often while drowsy
 
-detector = FaceDetector()
-model = joblib.load(MODEL_PATH)
-BEEP_SAMPLE_RATE, _BEEP_SAMPLES = wavfile.read(BEEP_PATH)
-
-
-@spaces.GPU
-def _zerogpu_startup_check():
-    # Satisfies HF Spaces' ZeroGPU requirement that at least one function be
-    # GPU-decorated, or the Space refuses to serve ("No @spaces.GPU function
-    # detected during startup"). Everything here (mediapipe, scikit-learn) is
-    # CPU-only, so this is never on the actual per-frame processing path —
-    # routing every webcam frame through a GPU-allocation round trip would
-    # make the live stream noticeably janky for no benefit.
-    return True
+_detector = FaceDetector()
+_model = joblib.load(MODEL_PATH)
 
 
-_zerogpu_startup_check()
+class DrowsinessProcessor(VideoProcessorBase):
+    def __init__(self):
+        self.recent_preds = deque(maxlen=SMOOTH_WINDOW)
+        self.drowsy_frames = deque(maxlen=ALERT_BUFFER)
+        self.last_beep_time = 0.0
+        # Read by the main Streamlit thread (polled via st_autorefresh) to
+        # decide whether to render the audio-alert widget this run.
+        self.is_drowsy = False
 
+    def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
+        img = frame.to_ndarray(format="bgr24")
+        height, width = img.shape[:2]
+        pose_estimator = HeadPoseEstimator(width, height)
 
-def process_frame(rgb_frame, recent_preds, drowsy_frames, frame_count, last_beep_frame):
-    if rgb_frame is None:
-        return None, "Waiting for webcam...", None, recent_preds, drowsy_frames, frame_count, last_beep_frame
+        results = _detector.detect_face(img)
+        landmarks = _detector.get_landmarks(results, img.shape[:2])
 
-    if recent_preds is None:
-        recent_preds = deque(maxlen=SMOOTH_WINDOW)
-    if drowsy_frames is None:
-        drowsy_frames = deque(maxlen=ALERT_BUFFER)
-    if frame_count is None:
-        frame_count = 0
-    if last_beep_frame is None:
-        last_beep_frame = -999
+        annotated = img.copy()
+        smoothed = 0
 
-    frame_count += 1
-    beep_audio = None
+        if landmarks is not None:
+            left_eye, right_eye = _detector.get_eye_landmarks(landmarks)
+            mouth = _detector.get_mouth_landmarks(landmarks)
+            ear = calculate_avg_ear(left_eye, right_eye)
+            mar = calculate_mar(mouth)
+            pitch, yaw, roll = pose_estimator.get_pose(landmarks)
 
-    frame = cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR)
-    height, width = frame.shape[:2]
-    pose_estimator = HeadPoseEstimator(width, height)
+            features = np.array([[ear, mar, pitch, yaw, roll]], dtype=np.float32)
+            pred = _model.predict(features)[0]
+            if hasattr(_model, "predict_proba"):
+                proba = _model.predict_proba(features)[0]
+                pred_prob = float(proba[int(pred)])
+                drowsy_conf = float(proba[1])
+            else:
+                pred_prob = 0.0
+                drowsy_conf = 0.0
 
-    results = detector.detect_face(frame)
-    landmarks = detector.get_landmarks(results, frame.shape[:2])
+            is_drowsy_frame = int(pred == 1 and drowsy_conf >= MIN_DROWSY_CONF)
+            self.recent_preds.append(is_drowsy_frame)
+            smoothed = int(sum(self.recent_preds) >= max(1, len(self.recent_preds) * SMOOTH_RATIO))
 
-    annotated = frame.copy()
-    status_text = "No face detected"
-    smoothed = 0
+            if ear >= HEURISTIC_EAR_OK and mar <= HEURISTIC_MAR_GUARD:
+                smoothed = 0
 
-    if landmarks is not None:
-        left_eye, right_eye = detector.get_eye_landmarks(landmarks)
-        mouth = detector.get_mouth_landmarks(landmarks)
-        ear = calculate_avg_ear(left_eye, right_eye)
-        mar = calculate_mar(mouth)
-        pitch, yaw, roll = pose_estimator.get_pose(landmarks)
+            annotated = _detector.draw_landmarks(annotated, results)
 
-        features = np.array([[ear, mar, pitch, yaw, roll]], dtype=np.float32)
-        pred = model.predict(features)[0]
-        if hasattr(model, "predict_proba"):
-            proba = model.predict_proba(features)[0]
-            pred_prob = float(proba[int(pred)])
-            drowsy_conf = float(proba[1])
+            status = "DROWSY" if smoothed == 1 else "ALERT"
+            color = (0, 0, 255) if smoothed == 1 else (0, 255, 0)
+
+            cv2.putText(annotated, f"EAR: {ear:.2f}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.putText(annotated, f"MAR: {mar:.2f}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.putText(annotated, f"Status: {status} ({pred_prob:.2f})", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
         else:
-            pred_prob = 0.0
-            drowsy_conf = 0.0
+            cv2.putText(annotated, "No face detected", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 165, 255), 2)
 
-        is_drowsy_frame = int(pred == 1 and drowsy_conf >= MIN_DROWSY_CONF)
-        recent_preds.append(is_drowsy_frame)
-        smoothed = int(sum(recent_preds) >= max(1, len(recent_preds) * SMOOTH_RATIO))
+        self.drowsy_frames.append(smoothed)
+        now = time.monotonic()
+        if sum(self.drowsy_frames) >= ALERT_FRAMES_THRESHOLD:
+            cv2.rectangle(annotated, (0, 0), (width, height), (0, 0, 255), 10)
+            cv2.putText(annotated, "WAKE UP!", (width // 4, height // 2),
+                        cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
+            self.is_drowsy = True
+            if now - self.last_beep_time >= BEEP_REPEAT_SECONDS:
+                self.last_beep_time = now
+        else:
+            self.is_drowsy = False
 
-        if ear >= HEURISTIC_EAR_OK and mar <= HEURISTIC_MAR_GUARD:
-            smoothed = 0
-
-        annotated = detector.draw_landmarks(annotated, results)
-
-        status = "DROWSY" if smoothed == 1 else "ALERT"
-        color = (0, 0, 255) if smoothed == 1 else (0, 255, 0)
-        status_text = f"{status} — EAR {ear:.2f} | MAR {mar:.2f} | conf {pred_prob:.2f}"
-
-        cv2.putText(annotated, f"EAR: {ear:.2f}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        cv2.putText(annotated, f"MAR: {mar:.2f}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-        cv2.putText(annotated, f"Status: {status}", (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
-
-    drowsy_frames.append(smoothed)
-    if sum(drowsy_frames) >= ALERT_FRAMES_THRESHOLD:
-        cv2.rectangle(annotated, (0, 0), (width, height), (0, 0, 255), 10)
-        cv2.putText(annotated, "WAKE UP!", (width // 4, height // 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
-        status_text = "⚠️ DROWSY — WAKE UP! " + status_text
-
-        if frame_count - last_beep_frame >= BEEP_REPEAT_FRAMES:
-            # Gradio's Audio component only re-triggers autoplay when the
-            # output *value* actually changes — returning the same static
-            # file path every time meant it only ever played once. Returning
-            # fresh (sample_rate, samples) data each trigger, with a tiny
-            # inaudible last-sample tweak keyed on frame_count, guarantees
-            # Gradio always sees a genuinely new value and replays the beep.
-            samples = _BEEP_SAMPLES.copy()
-            samples[-1] = np.int16(int(samples[-1]) ^ (frame_count % 4))
-            beep_audio = (BEEP_SAMPLE_RATE, samples)
-            last_beep_frame = frame_count
-
-    annotated_rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
-    return annotated_rgb, status_text, beep_audio, recent_preds, drowsy_frames, frame_count, last_beep_frame
+        return av.VideoFrame.from_ndarray(annotated, format="bgr24")
 
 
-with gr.Blocks(title="Driver Drowsiness Detection") as demo:
-    gr.Markdown("# 😴 Driver Drowsiness Detection")
-    gr.Markdown(
-        "Real-time webcam demo. Detects eye closure (EAR), yawning (MAR), and head pose via "
-        "MediaPipe Face Mesh, then classifies drowsy vs. alert with a trained Random Forest model. "
-        "Allow webcam access and give it a few seconds to lock onto your face."
-    )
+st.set_page_config(page_title="Driver Drowsiness Detection", page_icon="😴")
+st.title("😴 Driver Drowsiness Detection")
+st.write(
+    "Real-time webcam demo. Detects eye closure (EAR), yawning (MAR), and head pose via "
+    "MediaPipe FaceLandmarker, then classifies drowsy vs. alert with a trained Random Forest model. "
+    "Allow webcam access and give it a few seconds to lock onto your face."
+)
 
-    recent_preds_state = gr.State(None)
-    drowsy_frames_state = gr.State(None)
-    frame_count_state = gr.State(None)
-    last_beep_frame_state = gr.State(None)
+ctx = webrtc_streamer(
+    key="drowsiness-detection",
+    mode=WebRtcMode.SENDRECV,
+    video_processor_factory=DrowsinessProcessor,
+    media_stream_constraints={"video": True, "audio": False},
+    async_processing=True,
+)
 
-    with gr.Row():
-        webcam = gr.Image(sources=["webcam"], streaming=True, label="Webcam")
-        output_frame = gr.Image(label="Annotated Feed")
+alert_slot = st.empty()
 
-    status = gr.Textbox(label="Status", interactive=False)
-    alert_audio = gr.Audio(label="Wake-up alert", autoplay=True)
-
-    webcam.stream(
-        fn=process_frame,
-        inputs=[webcam, recent_preds_state, drowsy_frames_state, frame_count_state, last_beep_frame_state],
-        outputs=[output_frame, status, alert_audio, recent_preds_state, drowsy_frames_state,
-                 frame_count_state, last_beep_frame_state],
-        stream_every=0.2,
-        time_limit=None,
-    )
-
-if __name__ == "__main__":
-    # ssr_mode=False: avoids Gradio's Node.js SSR subprocess, which was
-    # unstable in this container (observed as the app starting then the
-    # Node server silently stopping right after).
-    demo.launch(server_name="0.0.0.0", ssr_mode=False)
+# Streamlit's script re-runs top-to-bottom on each interaction/refresh; the
+# video processor's recv() runs continuously on its own thread regardless.
+# This loop polls the processor's is_drowsy flag and (re-)renders the audio
+# alert widget whenever it's true, so the beep keeps firing while drowsy
+# instead of only once. autoplay=True re-triggers because each st.audio
+# call here creates a fresh widget instance.
+if ctx.state.playing:
+    while ctx.state.playing:
+        if ctx.video_processor and ctx.video_processor.is_drowsy:
+            with alert_slot:
+                st.audio(BEEP_PATH, autoplay=True)
+        else:
+            alert_slot.empty()
+        time.sleep(BEEP_REPEAT_SECONDS)

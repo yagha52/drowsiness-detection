@@ -1,14 +1,3 @@
----
-title: Driver Drowsiness Detection
-emoji: 😴
-colorFrom: red
-colorTo: blue
-sdk: gradio
-sdk_version: 6.25.0
-app_file: app.py
-pinned: false
----
-
 # Driver Drowsiness Detection System
 
 ![Python](https://img.shields.io/badge/Python-3.x-blue)
