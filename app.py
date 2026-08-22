@@ -26,7 +26,6 @@ import cv2
 import joblib
 import numpy as np
 import streamlit as st
-from scipy.io import wavfile
 from streamlit_webrtc import webrtc_streamer, VideoProcessorBase, WebRtcMode
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
@@ -50,7 +49,6 @@ BEEP_REPEAT_SECONDS = 4  # re-trigger the audio alert roughly this often while d
 
 _detector = FaceDetector()
 _model = joblib.load(MODEL_PATH)
-_BEEP_SAMPLE_RATE, _BEEP_SAMPLES = wavfile.read(BEEP_PATH)
 
 
 class DrowsinessProcessor(VideoProcessorBase):
@@ -140,28 +138,19 @@ ctx = webrtc_streamer(
     async_processing=True,
 )
 
-alert_slot = st.empty()
+# The video processor's recv() runs continuously on its own WebRTC thread.
+# A manual `while True: ... time.sleep()` in the main script fights
+# Streamlit's execution model (all st.audio calls land in the same script
+# run, and Streamlit auto-generates element IDs from type+args, so even
+# varied audio content collided — the auto-ID isn't a content hash).
+# st.fragment(run_every=...) is the idiomatic tool for this: each tick is
+# its own independent script run with its own element-ID namespace, so a
+# static st.audio call re-registers cleanly every time with no collision.
+@st.fragment(run_every=BEEP_REPEAT_SECONDS)
+def _alert_check():
+    if ctx.video_processor and ctx.video_processor.is_drowsy:
+        st.audio(BEEP_PATH, autoplay=True)
 
-# Streamlit's script re-runs top-to-bottom on each interaction/refresh; the
-# video processor's recv() runs continuously on its own thread regardless.
-# This loop polls the processor's is_drowsy flag and (re-)renders the audio
-# alert widget whenever it's true, so the beep keeps firing while drowsy
-# instead of only once. autoplay=True re-triggers because each st.audio
-# call here creates a fresh widget instance.
+
 if ctx.state.playing:
-    while ctx.state.playing:
-        if ctx.video_processor and ctx.video_processor.is_drowsy:
-            with alert_slot:
-                # This streamlit version's st.audio has no `key` param, and
-                # Streamlit auto-generates an element ID from the call's
-                # type+args — so identical repeated calls (same static path)
-                # collide (StreamlitDuplicateElementId). Passing fresh raw
-                # samples each time, with a tiny inaudible last-sample tweak
-                # keyed on the current time, guarantees distinct args and a
-                # distinct ID every iteration.
-                samples = _BEEP_SAMPLES.copy()
-                samples[-1] = np.int16(int(samples[-1]) ^ (int(time.monotonic() * 1000) % 4))
-                st.audio(samples, sample_rate=_BEEP_SAMPLE_RATE, autoplay=True)
-        else:
-            alert_slot.empty()
-        time.sleep(BEEP_REPEAT_SECONDS)
+    _alert_check()
