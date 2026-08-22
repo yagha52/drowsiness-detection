@@ -45,7 +45,6 @@ HEURISTIC_EAR_OK = 0.28
 HEURISTIC_MAR_GUARD = 0.50
 ALERT_FRAMES_THRESHOLD = 7
 ALERT_BUFFER = 10
-BEEP_REPEAT_SECONDS = 4  # re-trigger the audio alert roughly this often while drowsy
 
 _detector = FaceDetector()
 _model = joblib.load(MODEL_PATH)
@@ -55,13 +54,16 @@ class DrowsinessProcessor(VideoProcessorBase):
     def __init__(self):
         self.recent_preds = deque(maxlen=SMOOTH_WINDOW)
         self.drowsy_frames = deque(maxlen=ALERT_BUFFER)
-        self.last_beep_time = 0.0
-        # Read by the main Streamlit thread (polled via st_autorefresh) to
-        # decide whether to render the audio-alert widget this run.
+        # Read by the main Streamlit thread (polled via st.fragment) to
+        # decide whether to render the looping audio-alert widget.
         self.is_drowsy = False
 
     def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
-        img = frame.to_ndarray(format="bgr24")
+        # Flip horizontally for a natural "mirror" view (like any video-call
+        # app) — the raw camera frame reads backwards otherwise. Flip first
+        # so detection and all drawn overlays land in the right place on
+        # the already-mirrored image.
+        img = cv2.flip(frame.to_ndarray(format="bgr24"), 1)
         height, width = img.shape[:2]
         pose_estimator = HeadPoseEstimator(width, height)
 
@@ -108,14 +110,11 @@ class DrowsinessProcessor(VideoProcessorBase):
             cv2.putText(annotated, "No face detected", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 165, 255), 2)
 
         self.drowsy_frames.append(smoothed)
-        now = time.monotonic()
         if sum(self.drowsy_frames) >= ALERT_FRAMES_THRESHOLD:
             cv2.rectangle(annotated, (0, 0), (width, height), (0, 0, 255), 10)
             cv2.putText(annotated, "WAKE UP!", (width // 4, height // 2),
                         cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
             self.is_drowsy = True
-            if now - self.last_beep_time >= BEEP_REPEAT_SECONDS:
-                self.last_beep_time = now
         else:
             self.is_drowsy = False
 
@@ -144,12 +143,17 @@ ctx = webrtc_streamer(
 # run, and Streamlit auto-generates element IDs from type+args, so even
 # varied audio content collided — the auto-ID isn't a content hash).
 # st.fragment(run_every=...) is the idiomatic tool for this: each tick is
-# its own independent script run with its own element-ID namespace, so a
-# static st.audio call re-registers cleanly every time with no collision.
-@st.fragment(run_every=BEEP_REPEAT_SECONDS)
+# its own independent script run with its own element-ID namespace.
+#
+# loop=True instead of re-triggering a fresh autoplay every tick: browsers
+# throttle/block *repeated* programmatic autoplay as a spam heuristic, even
+# when each call is a genuinely distinct element — one continuously-looping
+# element sidesteps that entirely. The fragment still polls every couple of
+# seconds so the alarm stops promptly once no longer drowsy.
+@st.fragment(run_every=2)
 def _alert_check():
     if ctx.video_processor and ctx.video_processor.is_drowsy:
-        st.audio(BEEP_PATH, autoplay=True)
+        st.audio(BEEP_PATH, autoplay=True, loop=True)
 
 
 if ctx.state.playing:
