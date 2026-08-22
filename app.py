@@ -26,6 +26,7 @@ import cv2
 import joblib
 import numpy as np
 import streamlit as st
+from scipy.io import wavfile
 from streamlit_webrtc import webrtc_streamer, VideoProcessorBase, WebRtcMode
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
@@ -49,6 +50,7 @@ BEEP_REPEAT_SECONDS = 4  # re-trigger the audio alert roughly this often while d
 
 _detector = FaceDetector()
 _model = joblib.load(MODEL_PATH)
+_BEEP_SAMPLE_RATE, _BEEP_SAMPLES = wavfile.read(BEEP_PATH)
 
 
 class DrowsinessProcessor(VideoProcessorBase):
@@ -150,7 +152,16 @@ if ctx.state.playing:
     while ctx.state.playing:
         if ctx.video_processor and ctx.video_processor.is_drowsy:
             with alert_slot:
-                st.audio(BEEP_PATH, autoplay=True)
+                # This streamlit version's st.audio has no `key` param, and
+                # Streamlit auto-generates an element ID from the call's
+                # type+args — so identical repeated calls (same static path)
+                # collide (StreamlitDuplicateElementId). Passing fresh raw
+                # samples each time, with a tiny inaudible last-sample tweak
+                # keyed on the current time, guarantees distinct args and a
+                # distinct ID every iteration.
+                samples = _BEEP_SAMPLES.copy()
+                samples[-1] = np.int16(int(samples[-1]) ^ (int(time.monotonic() * 1000) % 4))
+                st.audio(samples, sample_rate=_BEEP_SAMPLE_RATE, autoplay=True)
         else:
             alert_slot.empty()
         time.sleep(BEEP_REPEAT_SECONDS)
